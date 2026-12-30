@@ -1,0 +1,53 @@
+name: iOS runtime
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ios.yml
+      - patches/manor-ios.patch
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: BookerRues9/mkxp-z-android-reworked
+          ref: a36f0d6d77dc84bd531f5c4ce2a88a15337e1e3f
+          path: mkxp-z
+          persist-credentials: false
+      - name: Apply iOS changes
+        run: git -C mkxp-z apply "$GITHUB_WORKSPACE/patches/manor-ios.patch"
+      - name: Install build tools
+        run: |
+          for tool in autoconf automake libtool pkg-config bison ruby@3.3; do
+            brew list --versions "$tool" >/dev/null || brew install "$tool"
+          done
+      - uses: actions/cache@v4
+        with:
+          path: |
+            mkxp-z/build/ios/deps
+            mkxp-z/build/ios/.done-*
+          key: ios-arm64-${{ runner.os }}-${{ hashFiles('mkxp-z/deps.json', 'mkxp-z/platforms/ios/build.sh') }}
+      - name: Build arm64 runtime
+        working-directory: mkxp-z
+        run: |
+          export PATH="$(brew --prefix bison)/bin:$(brew --prefix ruby@3.3)/bin:$PATH"
+          bash platforms/ios/build.sh
+          lipo -verify_arch arm64 build/ios/Payload/mkxp-z.app/mkxp-z
+          mv dist/mkxp-z-*-ios.ipa dist/BonesTales-runtime.ipa
+          unzip -tq dist/BonesTales-runtime.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BonesTales-runtime
+          path: mkxp-z/dist/BonesTales-runtime.ipa
+          if-no-files-found: error
