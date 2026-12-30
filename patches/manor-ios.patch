@@ -33,7 +33,7 @@ index 2e5b178..42a1d93 100644
              if (state)
                  break;
 diff --git a/app/jni/mkxp-z/binding/portable-binding.cpp b/app/jni/mkxp-z/binding/portable-binding.cpp
-index 3866dc0..7137479 100644
+index 3866dc0..c237c33 100644
 --- a/app/jni/mkxp-z/binding/portable-binding.cpp
 +++ b/app/jni/mkxp-z/binding/portable-binding.cpp
 @@ -11,6 +11,7 @@
@@ -44,10 +44,16 @@ index 3866dc0..7137479 100644
  
  #include <SDL.h>
  #include <zlib.h>
-@@ -86,6 +87,15 @@ RB_METHOD(portableDevice)
+@@ -86,6 +87,21 @@ RB_METHOD(portableDevice)
  #endif
  }
  
++RB_METHOD(portableEditButtons)
++{
++	RB_UNUSED_PARAM;
++	return TouchOverlay::editButtonPositions() ? Qtrue : Qfalse;
++}
++
 +RB_METHOD(portableButtonOpacity)
 +{
 +	RB_UNUSED_PARAM;
@@ -60,11 +66,12 @@ index 3866dc0..7137479 100644
  RB_METHOD(portableTouches)
  {
  	RB_UNUSED_PARAM;
-@@ -142,4 +152,5 @@ void portableBindingInit()
+@@ -142,4 +158,6 @@ void portableBindingInit()
  	_rb_define_module_function(module, "crc32", portableCrc32);
  	_rb_define_module_function(module, "quit_requested?", portableFalse);
  	_rb_define_module_function(module, "touches", portableTouches);
 +	_rb_define_module_function(module, "button_opacity=", portableButtonOpacity);
++	_rb_define_module_function(module, "edit_buttons", portableEditButtons);
  }
 diff --git a/app/jni/mkxp-z/src/display/gl/gl-meta.cpp b/app/jni/mkxp-z/src/display/gl/gl-meta.cpp
 index 8733449..42e3ba1 100644
@@ -334,7 +341,7 @@ index 2d3d277..25c76f7 100644
  	eventThread.process(rtData);
  
 diff --git a/app/jni/mkxp-z/src/portable/platform.cpp b/app/jni/mkxp-z/src/portable/platform.cpp
-index c8d92af..b7fe0ca 100644
+index c8d92af..7219247 100644
 --- a/app/jni/mkxp-z/src/portable/platform.cpp
 +++ b/app/jni/mkxp-z/src/portable/platform.cpp
 @@ -22,6 +22,12 @@
@@ -364,7 +371,7 @@ index c8d92af..b7fe0ca 100644
 +	    buildId.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-.") != std::string::npos)
 +		throw std::runtime_error("The bundled game is missing a valid build identifier.");
 +
-+	const fs::path destination = fs::path(documentsDir()) / ("Manor-" + buildId + "-fix4");
++	const fs::path destination = fs::path(documentsDir()) / ("Manor-" + buildId + "-fix5");
 +	if (isGameDir(destination.string()))
 +		return destination.string();
 +
@@ -411,10 +418,36 @@ index c8d92af..b7fe0ca 100644
  		char buf[4096];
  		std::string g = realpath(argv[1], buf) ? buf : argv[1];
 diff --git a/app/jni/mkxp-z/src/portable/touchoverlay.cpp b/app/jni/mkxp-z/src/portable/touchoverlay.cpp
-index 0c09125..bbab266 100644
+index 0c09125..3fd0fba 100644
 --- a/app/jni/mkxp-z/src/portable/touchoverlay.cpp
 +++ b/app/jni/mkxp-z/src/portable/touchoverlay.cpp
-@@ -85,6 +85,7 @@ struct State
+@@ -24,6 +24,8 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <cmath>
++#include <cstdio>
++#include <locale>
+ #include <fstream>
+ #include <map>
+ #include <sstream>
+@@ -69,6 +71,16 @@ struct State
+ 	std::map<SDL_FingerID, std::pair<float, float> > fingerPos;
+ 	bool held[SDL_NUM_SCANCODES] = {};
+ 
++	bool editing = false;
++	bool releaseForEdit = false;
++	bool layoutSaveError = false;
++	int dragControl = -1;
++	int toolbarAction = -1;
++	SDL_FingerID editingFinger = 0;
++	float dragOffsetX = 0, dragOffsetY = 0;
++	std::vector<std::pair<float, float>> defaultPositions, originalPositions;
++	std::string positionsFile;
++
+ 	/* journal */
+ 	bool journalAvailable = false;
+ 	bool journalOpen = false;
+@@ -85,6 +97,7 @@ struct State
  };
  
  static State s;
@@ -422,10 +455,241 @@ index 0c09125..bbab266 100644
  
  /* ------------------------------------------------------------ keycodes */
  
-@@ -490,6 +491,19 @@ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates)
+@@ -238,6 +251,60 @@ static bool hasTouchScreen()
+ #endif
+ }
+ 
++static std::vector<std::pair<float, float>> positions()
++{
++	std::vector<std::pair<float, float>> result;
++	for (const Control &c : s.controls)
++		result.emplace_back(c.x, c.y);
++	return result;
++}
++
++static void applyPositions(const std::vector<std::pair<float, float>> &values)
++{
++	for (size_t i = 0; i < values.size(); ++i) {
++		s.controls[i].x = values[i].first;
++		s.controls[i].y = values[i].second;
++	}
++	s.dirty = true;
++}
++
++static void loadPositions()
++{
++	std::ifstream file(s.positionsFile);
++	file.imbue(std::locale::classic());
++	int version = 0;
++	size_t count = 0;
++	if (!(file >> version >> count) || version != 1 || count != s.controls.size())
++		return;
++
++	auto values = positions();
++	for (size_t i = 0; i < values.size(); ++i) {
++		int type, key;
++		float x, y;
++		if (!(file >> type >> key >> x >> y) ||
++		    type != s.controls[i].type || key != s.controls[i].scancode ||
++		    !std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1)
++			return;
++		values[i] = {x, y};
++	}
++	applyPositions(values);
++}
++
++static bool savePositions()
++{
++	const std::string temp = s.positionsFile + ".tmp";
++	std::ofstream file(temp, std::ios::trunc);
++	file.imbue(std::locale::classic());
++	file << 1 << ' ' << s.controls.size() << '\n';
++	for (const Control &c : s.controls)
++		file << c.type << ' ' << c.scancode << ' ' << c.x << ' ' << c.y << '\n';
++	file.close();
++	if (file && std::rename(temp.c_str(), s.positionsFile.c_str()) == 0)
++		return true;
++	std::remove(temp.c_str());
++	return false;
++}
++
+ void init(const std::string &gameDir, const std::string &layoutDir, bool oneshot)
+ {
+ 	s.mtx = SDL_CreateMutex();
+@@ -271,6 +338,11 @@ void init(const std::string &gameDir, const std::string &layoutDir, bool oneshot
+ 		s.controls.push_back(j);
+ 	}
+ 
++	s.defaultPositions = positions();
++	s.positionsFile = gameDir + (id.compare(0, 6, "Manor-") == 0 ?
++		"/../Manor-touch-positions.txt" : "/mkxpz-touch-positions.txt");
++	loadPositions();
++
+ 	Debug() << "Touch controls:" << (s.enabled ? "on" : "off (no touch screen; MKXPZ_TOUCH=1 forces them, 2 keeps them always visible)")
+ 	        << s.controls.size() << "controls";
+ }
+@@ -292,7 +364,7 @@ static float dpPx(int w, int h)
+ 
+ static bool visibleLocked()
+ {
+-	return s.enabled && s.gameVisible && !s.autoHidden;
++	return s.editing || (s.enabled && s.gameVisible && !s.autoHidden);
+ }
+ 
+ /* Which control is under (px, py)? -1 if none. */
+@@ -391,6 +463,79 @@ static void releaseAll(uint8_t *keyStates)
+ 	recompute(keyStates, 1, 1);
+ }
+ 
++static int editorToolbarAction(float x, float y, int w, int h)
++{
++	const float dp = dpPx(w, h);
++	const float left = w / 2.0f - 150 * dp;
++	if (x < left || x >= left + 300 * dp || y < 8 * dp || y > 48 * dp)
++		return -1;
++	return static_cast<int>((x - left) / (100 * dp));
++}
++
++static void closeEditor(bool keep)
++{
++	if (keep && !savePositions()) {
++		s.layoutSaveError = true;
++		s.dirty = true;
++		return;
++	}
++	if (!keep)
++		applyPositions(s.originalPositions);
++	s.originalPositions.clear();
++	s.editing = false;
++	s.layoutSaveError = false;
++	s.dirty = true;
++}
++
++static void handleEditorTouch(const SDL_Event &e, float px, float py, int w, int h)
++{
++	const SDL_FingerID id = e.tfinger.fingerId;
++	if (e.type == SDL_FINGERDOWN) {
++		if (s.dragControl >= 0 || s.toolbarAction >= 0)
++			return;
++		s.editingFinger = id;
++		s.toolbarAction = editorToolbarAction(px, py, w, h);
++		if (s.toolbarAction >= 0)
++			return;
++		s.dragControl = hit(px, py, w, h, true);
++		if (s.dragControl >= 0) {
++			const Control &c = s.controls[s.dragControl];
++			s.dragOffsetX = c.x * w - px;
++			s.dragOffsetY = c.y * h - py;
++			s.dirty = true;
++		}
++		return;
++	}
++	if (id != s.editingFinger)
++		return;
++	if (e.type == SDL_FINGERUP) {
++		const int action = s.toolbarAction;
++		s.toolbarAction = -1;
++		s.dragControl = -1;
++		s.dirty = true;
++		if (action < 0 || action != editorToolbarAction(px, py, w, h))
++			return;
++		if (action == 1)
++			applyPositions(s.defaultPositions);
++		else
++			closeEditor(action == 2);
++		return;
++	}
++	if (s.dragControl < 0)
++		return;
++
++	Control &c = s.controls[s.dragControl];
++	const float dp = dpPx(w, h);
++	const float margin = c.size * dp / 2 + 4 * dp;
++	const float cx = std::max(margin, std::min(w - margin, px + s.dragOffsetX));
++	float cy = std::max(margin, std::min(h - margin, py + s.dragOffsetY));
++	if (std::abs(cx - w / 2.0f) < 150 * dp + margin)
++		cy = std::max(cy, 48 * dp + margin);
++	c.x = cx / w;
++	c.y = cy / h;
++	s.dirty = true;
++}
++
+ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates)
+ {
+ 	if (!s.mtx)
+@@ -398,10 +543,20 @@ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates)
+ 
+ 	SDL_LockMutex(s.mtx);
+ 	bool used = false;
++	if (s.releaseForEdit) {
++		releaseAll(keyStates);
++		s.releaseForEdit = false;
++	}
+ 
+ 	switch (e.type) {
+ 	case SDL_KEYDOWN:
+ 	case SDL_CONTROLLERBUTTONDOWN:
++		if (s.editing) {
++			if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)
++				closeEditor(false);
++			used = true;
++			break;
++		}
+ 		/* A keyboard or a gamepad is being used: get out of the way. */
+ 		if (s.enabled && !s.autoHidden && !s.sticky) {
+ 			s.autoHidden = true;
+@@ -424,6 +579,13 @@ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates)
+ 		float px = e.tfinger.x * w, py = e.tfinger.y * h;
+ 		SDL_FingerID id = e.tfinger.fingerId;
+ 
++		if (s.editing) {
++			if (w > 0 && h > 0)
++				handleEditorTouch(e, px, py, w, h);
++			used = true;
++			break;
++		}
++
+ 		if (s.journalOpen) {
+ 			/* The journal covers the game; any tap closes it. */
+ 			if (e.type == SDL_FINGERDOWN) {
+@@ -480,8 +642,11 @@ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates)
+ 	}
+ 
+ 	case SDL_WINDOWEVENT:
+-		if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
++		if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+ 			releaseAll(keyStates);
++			s.dragControl = -1;
++			s.toolbarAction = -1;
++		}
+ 		s.dirty = true;
+ 		break;
+ 	}
+@@ -490,6 +655,40 @@ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates)
  	return used;
  }
  
++bool editButtonPositions()
++{
++	if (!s.mtx)
++		return false;
++	SDL_LockMutex(s.mtx);
++	const bool available = s.enabled && !s.controls.empty();
++	if (available && !s.editing) {
++		s.originalPositions = positions();
++		s.editing = true;
++		s.releaseForEdit = true;
++		s.autoHidden = false;
++		s.journalOpen = false;
++		s.layoutSaveError = false;
++		s.dragControl = -1;
++		s.toolbarAction = -1;
++		s.dirty = true;
++	}
++	SDL_UnlockMutex(s.mtx);
++	return available;
++}
++
 +void setButtonOpacity(int percent)
 +{
 +	if (!s.mtx)
@@ -442,24 +706,57 @@ index 0c09125..bbab266 100644
  void setGameWantsVisible(bool visible)
  {
  	if (!s.mtx)
-@@ -696,7 +710,7 @@ static void rasterise(Canvas &cv)
+@@ -669,6 +868,22 @@ static void label(Canvas &cv, const std::string &text, float cx, float cy, float
+ 	SDL_FreeSurface(t);
+ }
+ 
++static void drawEditorToolbar(Canvas &cv, float dp)
++{
++	const float left = cv.w / 2.0f - 150 * dp;
++	const char *captions[] = {u8"Отмена", u8"Сброс", u8"Готово"};
++	for (int i = 0; i < 3; ++i) {
++		const float x = left + i * 100 * dp;
++		for (int y = int(8 * dp); y < int(48 * dp); ++y)
++			for (int px = int(x + dp); px < int(x + 99 * dp); ++px)
++				cv.blend(px, y, 0.1f, 0.17f, i == 2 ? 0.37f : 0.23f, 0.95f);
++		label(cv, captions[i], x + 50 * dp, 28 * dp, 91 * dp, 1);
++	}
++	const char *hint = s.layoutSaveError ?
++		u8"Не удалось сохранить расположение" : u8"Перетащи кнопки пальцем";
++	label(cv, hint, cv.w / 2.0f, 63 * dp, 310 * dp, 1);
++}
++
+ static void rasterise(Canvas &cv)
+ {
+ 	if (s.journalOpen) {
+@@ -696,7 +911,7 @@ static void rasterise(Canvas &cv)
  		if (c.type == JOURNAL && !s.journalAvailable)
  			continue;
  		float cx = c.x * cv.w, cy = c.y * cv.h, r = c.size * dp / 2;
 -		float op = std::max(0, std::min(100, c.opacity)) / 100.0f;
-+		float op = std::max(0, std::min(100, c.opacity)) * buttonOpacity / 10000.0f;
++		float op = s.editing ? 1.0f : std::max(0, std::min(100, c.opacity)) * buttonOpacity / 10000.0f;
  
  		if (c.type == DPAD) {
  			cv.disc(cx, cy, r, 0, 0, 0, 0.28f * op);
+@@ -718,6 +933,8 @@ static void rasterise(Canvas &cv)
+ 		cv.disc(cx, cy, r, 1, 1, 1, 0.55f * op, 2 * dp);
+ 		label(cv, c.label, cx, cy, r * 1.6f, 0.9f * op);
+ 	}
++	if (s.editing)
++		drawEditorToolbar(cv, dp);
+ }
+ 
+ void draw(int w, int h)
 diff --git a/app/jni/mkxp-z/src/portable/touchoverlay.h b/app/jni/mkxp-z/src/portable/touchoverlay.h
-index dd7a358..1db86f5 100644
+index dd7a358..8d5d3e3 100644
 --- a/app/jni/mkxp-z/src/portable/touchoverlay.h
 +++ b/app/jni/mkxp-z/src/portable/touchoverlay.h
-@@ -27,6 +27,7 @@ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates);
+@@ -27,6 +27,8 @@ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates);
  
  /* "gamepad" bridge command: the game asks to hide/show the controls. */
  void setGameWantsVisible(bool visible);
 +void setButtonOpacity(int percent);
++bool editButtonPositions();
  
  /* OneShot journal (the _______.exe window on PC). */
  void setJournal(const std::string &gameDir, const std::string &lang, const std::string &page);
@@ -510,7 +807,7 @@ index 097304e..263c884 100644
  cmake --build "$B/engine" -j"$JOBS"
 diff --git a/app/jni/mkxp-z/src/portable/ios-boot.m b/app/jni/mkxp-z/src/portable/ios-boot.m
 new file mode 100644
-index 0000000..ff6958b
+index 0000000..bd0fb17
 --- /dev/null
 +++ b/app/jni/mkxp-z/src/portable/ios-boot.m
 @@ -0,0 +1,49 @@
@@ -552,7 +849,7 @@ index 0000000..ff6958b
 +                label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
 +            }
 +            label.frame = CGRectMake(0, window.bounds.size.height - 65, window.bounds.size.width, 36);
-+            label.text = [@"Fix 4  |  " stringByAppendingString:message];
++            label.text = [@"Fix 5  |  " stringByAppendingString:message];
 +            [window addSubview:label];
 +        };
 +        if ([NSThread isMainThread]) {
