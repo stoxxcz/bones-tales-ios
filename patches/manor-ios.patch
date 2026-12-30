@@ -1,5 +1,5 @@
 diff --git a/app/jni/mkxp-z/src/portable/platform.cpp b/app/jni/mkxp-z/src/portable/platform.cpp
-index c8d92af..77fce68 100644
+index c8d92af..9bf9535 100644
 --- a/app/jni/mkxp-z/src/portable/platform.cpp
 +++ b/app/jni/mkxp-z/src/portable/platform.cpp
 @@ -22,6 +22,12 @@
@@ -15,7 +15,7 @@ index c8d92af..77fce68 100644
  #if !defined(_WIN32)
  #include <pwd.h>
  #endif
-@@ -247,8 +253,56 @@ bool isOneShot(const std::string &dir)
+@@ -247,8 +253,59 @@ bool isOneShot(const std::string &dir)
  	return t.find("oneshot") != std::string::npos || isDir(dir + "/Graphics/Journal");
  }
  
@@ -39,9 +39,10 @@ index c8d92af..77fce68 100644
 +		throw std::runtime_error("Could not create the game's installation folder.");
 +
 +	const fs::path temporary(temporaryName);
++	const fs::path installation = temporary / "game";
 +	try {
-+		fs::copy(source, temporary, fs::copy_options::recursive);
-+		fs::rename(temporary, destination);
++		fs::copy(source, installation, fs::copy_options::recursive);
++		fs::rename(installation, destination);
 +	} catch (...) {
 +		std::error_code cleanupError;
 +		fs::remove_all(temporary, cleanupError);
@@ -49,6 +50,8 @@ index c8d92af..77fce68 100644
 +			return destination.string();
 +		throw;
 +	}
++	std::error_code cleanupError;
++	fs::remove(temporary, cleanupError);
 +	return destination.string();
 +}
 +#endif
