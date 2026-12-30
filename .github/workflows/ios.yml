@@ -50,7 +50,7 @@ jobs:
         run: |
           export PATH="$(brew --prefix bison)/bin:$(brew --prefix ruby@3.3)/bin:$PATH"
           bash platforms/ios/build.sh
-          lipo -verify_arch arm64 build/ios/Payload/mkxp-z.app/mkxp-z
+          lipo build/ios/Payload/mkxp-z.app/mkxp-z -verify_arch arm64
           mv dist/mkxp-z-*-ios.ipa dist/BonesTales-runtime.ipa
           unzip -tq dist/BonesTales-runtime.ipa
       - uses: actions/cache/save@v4
