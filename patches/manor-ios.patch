@@ -32,6 +32,40 @@ index 2e5b178..42a1d93 100644
              evalString(string, fname, &state);
              if (state)
                  break;
+diff --git a/app/jni/mkxp-z/binding/portable-binding.cpp b/app/jni/mkxp-z/binding/portable-binding.cpp
+index 3866dc0..7137479 100644
+--- a/app/jni/mkxp-z/binding/portable-binding.cpp
++++ b/app/jni/mkxp-z/binding/portable-binding.cpp
+@@ -11,6 +11,7 @@
+ #include "sharedstate.h"
+ #include "eventthread.h"
+ #include "portable/platform.h"
++#include "portable/touchoverlay.h"
+ 
+ #include <SDL.h>
+ #include <zlib.h>
+@@ -86,6 +87,15 @@ RB_METHOD(portableDevice)
+ #endif
+ }
+ 
++RB_METHOD(portableButtonOpacity)
++{
++	RB_UNUSED_PARAM;
++	VALUE percent;
++	rb_scan_args(argc, argv, "1", &percent);
++	TouchOverlay::setButtonOpacity(NUM2INT(percent));
++	return Qnil;
++}
++
+ RB_METHOD(portableTouches)
+ {
+ 	RB_UNUSED_PARAM;
+@@ -142,4 +152,5 @@ void portableBindingInit()
+ 	_rb_define_module_function(module, "crc32", portableCrc32);
+ 	_rb_define_module_function(module, "quit_requested?", portableFalse);
+ 	_rb_define_module_function(module, "touches", portableTouches);
++	_rb_define_module_function(module, "button_opacity=", portableButtonOpacity);
+ }
 diff --git a/app/jni/mkxp-z/src/display/gl/gl-meta.cpp b/app/jni/mkxp-z/src/display/gl/gl-meta.cpp
 index 8733449..42e3ba1 100644
 --- a/app/jni/mkxp-z/src/display/gl/gl-meta.cpp
@@ -300,7 +334,7 @@ index 2d3d277..25c76f7 100644
  	eventThread.process(rtData);
  
 diff --git a/app/jni/mkxp-z/src/portable/platform.cpp b/app/jni/mkxp-z/src/portable/platform.cpp
-index c8d92af..37a3284 100644
+index c8d92af..b7fe0ca 100644
 --- a/app/jni/mkxp-z/src/portable/platform.cpp
 +++ b/app/jni/mkxp-z/src/portable/platform.cpp
 @@ -22,6 +22,12 @@
@@ -330,7 +364,7 @@ index c8d92af..37a3284 100644
 +	    buildId.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-.") != std::string::npos)
 +		throw std::runtime_error("The bundled game is missing a valid build identifier.");
 +
-+	const fs::path destination = fs::path(documentsDir()) / ("Manor-" + buildId + "-fix2");
++	const fs::path destination = fs::path(documentsDir()) / ("Manor-" + buildId + "-fix4");
 +	if (isGameDir(destination.string()))
 +		return destination.string();
 +
@@ -376,6 +410,59 @@ index c8d92af..37a3284 100644
  	if (argc > 1 && argv[1][0] != '-' && isDir(argv[1])) {
  		char buf[4096];
  		std::string g = realpath(argv[1], buf) ? buf : argv[1];
+diff --git a/app/jni/mkxp-z/src/portable/touchoverlay.cpp b/app/jni/mkxp-z/src/portable/touchoverlay.cpp
+index 0c09125..bbab266 100644
+--- a/app/jni/mkxp-z/src/portable/touchoverlay.cpp
++++ b/app/jni/mkxp-z/src/portable/touchoverlay.cpp
+@@ -85,6 +85,7 @@ struct State
+ };
+ 
+ static State s;
++static int buttonOpacity = 80;
+ 
+ /* ------------------------------------------------------------ keycodes */
+ 
+@@ -490,6 +491,19 @@ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates)
+ 	return used;
+ }
+ 
++void setButtonOpacity(int percent)
++{
++	if (!s.mtx)
++		return;
++	SDL_LockMutex(s.mtx);
++	int value = std::max(10, std::min(100, percent));
++	if (buttonOpacity != value) {
++		buttonOpacity = value;
++		s.dirty = true;
++	}
++	SDL_UnlockMutex(s.mtx);
++}
++
+ void setGameWantsVisible(bool visible)
+ {
+ 	if (!s.mtx)
+@@ -696,7 +710,7 @@ static void rasterise(Canvas &cv)
+ 		if (c.type == JOURNAL && !s.journalAvailable)
+ 			continue;
+ 		float cx = c.x * cv.w, cy = c.y * cv.h, r = c.size * dp / 2;
+-		float op = std::max(0, std::min(100, c.opacity)) / 100.0f;
++		float op = std::max(0, std::min(100, c.opacity)) * buttonOpacity / 10000.0f;
+ 
+ 		if (c.type == DPAD) {
+ 			cv.disc(cx, cy, r, 0, 0, 0, 0.28f * op);
+diff --git a/app/jni/mkxp-z/src/portable/touchoverlay.h b/app/jni/mkxp-z/src/portable/touchoverlay.h
+index dd7a358..1db86f5 100644
+--- a/app/jni/mkxp-z/src/portable/touchoverlay.h
++++ b/app/jni/mkxp-z/src/portable/touchoverlay.h
+@@ -27,6 +27,7 @@ bool handleEvent(const SDL_Event &e, SDL_Window *win, uint8_t *keyStates);
+ 
+ /* "gamepad" bridge command: the game asks to hide/show the controls. */
+ void setGameWantsVisible(bool visible);
++void setButtonOpacity(int percent);
+ 
+ /* OneShot journal (the _______.exe window on PC). */
+ void setJournal(const std::string &gameDir, const std::string &lang, const std::string &page);
 diff --git a/platforms/CMakeLists.txt b/platforms/CMakeLists.txt
 index 023ab2d..74d397f 100644
 --- a/platforms/CMakeLists.txt
@@ -423,7 +510,7 @@ index 097304e..263c884 100644
  cmake --build "$B/engine" -j"$JOBS"
 diff --git a/app/jni/mkxp-z/src/portable/ios-boot.m b/app/jni/mkxp-z/src/portable/ios-boot.m
 new file mode 100644
-index 0000000..f1e9f6a
+index 0000000..ff6958b
 --- /dev/null
 +++ b/app/jni/mkxp-z/src/portable/ios-boot.m
 @@ -0,0 +1,49 @@
@@ -465,7 +552,7 @@ index 0000000..f1e9f6a
 +                label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
 +            }
 +            label.frame = CGRectMake(0, window.bounds.size.height - 65, window.bounds.size.width, 36);
-+            label.text = [@"Fix 3  |  " stringByAppendingString:message];
++            label.text = [@"Fix 4  |  " stringByAppendingString:message];
 +            [window addSubview:label];
 +        };
 +        if ([NSThread isMainThread]) {
