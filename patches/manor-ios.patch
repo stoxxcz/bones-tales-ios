@@ -118,3 +118,52 @@ index 097304e..263c884 100644
    -DMACOSX_BUNDLE_BUNDLE_VERSION="$VERSION" \
    -DMACOSX_BUNDLE_SHORT_VERSION_STRING="$VERSION"
  cmake --build "$B/engine" -j"$JOBS"
+diff --git a/app/jni/mkxp-z/src/main.cpp b/app/jni/mkxp-z/src/main.cpp
+index 2d3d277..04bb7dd 100644
+--- a/app/jni/mkxp-z/src/main.cpp
++++ b/app/jni/mkxp-z/src/main.cpp
+@@ -80,6 +80,11 @@ extern "C" {
+ #endif
+ #endif
+ 
++#ifdef MKXPZ_IOS
++// SDL creates and attaches a UIKit view when it creates the context.
++#undef MKXPZ_INIT_GL_LATER
++#endif
++
+ #ifndef MKXPZ_INIT_GL_LATER
+ #define GLINIT_SHOWERROR(s) showInitError(s)
+ #else
+@@ -133,8 +138,15 @@ int rgssThreadFun(void *userdata)
+ 
+ 	if (!threadData->glContext)
+ 		return 0;
++#else
++#ifdef MKXPZ_IOS
++	if (SDL_GL_MakeCurrent(threadData->window, threadData->glContext) != 0) {
++		rgssThreadError(threadData, std::string("Error binding iOS GL context: ") + SDL_GetError());
++		return 0;
++	}
+ #else
+ 	SDL_GL_MakeCurrent(threadData->window, threadData->glContext);
++#endif
+ #endif
+ 
+ 	// Setup OpenAL context
+@@ -473,6 +485,16 @@ int main(int argc, char *argv[])
+ 
+ #ifndef MKXPZ_INIT_GL_LATER
+ 	SDL_GLContext glCtx = initGL(win, conf, 0);
++#ifdef MKXPZ_IOS
++	if (!glCtx)
++		return 1;
++	// Release EAGL on the main thread before the render thread takes ownership.
++	if (SDL_GL_MakeCurrent(win, nullptr) != 0) {
++		showInitError(std::string("Error releasing iOS GL context: ") + SDL_GetError());
++		SDL_GL_DeleteContext(glCtx);
++		return 1;
++	}
++#endif
+ #else
+ 	SDL_GLContext glCtx = NULL;
+ #endif
