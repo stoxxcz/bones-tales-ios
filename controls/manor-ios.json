@@ -1,0 +1,11 @@
+{
+  "controls": [
+    { "type": "dpad", "x": 0.155, "y": 0.72, "size": 135, "opacity": 74 },
+    { "type": "button", "key": 66, "label": "OK", "x": 0.88, "y": 0.68, "size": 68, "opacity": 88 },
+    { "type": "button", "key": 111, "label": "BACK", "x": 0.77, "y": 0.84, "size": 59, "opacity": 84 },
+    { "type": "button", "key": 59, "label": "RUN", "x": 0.31, "y": 0.44, "size": 57, "opacity": 78 },
+    { "type": "button", "key": 113, "label": "SKIP", "x": 0.88, "y": 0.44, "size": 56, "opacity": 76 },
+    { "type": "button", "key": 45, "label": "L", "x": 0.16, "y": 0.13, "size": 48, "opacity": 68 },
+    { "type": "button", "key": 51, "label": "R", "x": 0.86, "y": 0.13, "size": 48, "opacity": 68 }
+  ]
+}

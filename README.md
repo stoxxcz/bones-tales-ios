@@ -16,4 +16,6 @@
 
 Минимальная версия iOS для движка — 14. LiveContainer использует собственные [системные требования](https://github.com/LiveContainer/LiveContainer#requirements). Совместимость с конкретной версией LiveContainer нужно проверить на iPhone.
 
+Сенсорная раскладка включает крестовину, подтверждение, отмену и меню, бег, пропуск текста и L/R для перехода по страницам. Для своей раскладки положи `mkxpz-touch.json` рядом с `Game.ini`.
+
 Исходник движка закреплён в workflow. Изменения к нему лежат в `patches/manor-ios.patch` и распространяются на условиях лицензии [mkxp-z](https://github.com/BookerRues9/mkxp-z-android-reworked/blob/1.0.2/app/jni/mkxp-z/COPYING).

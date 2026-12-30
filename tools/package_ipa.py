@@ -11,7 +11,8 @@ from zipfile import ZIP_STORED, ZipFile, is_zipfile
 
 
 GAME_FOLDERS = {'Audio', 'Data', 'Fonts', 'Graphics', 'Movies'}
-GAME_FILES = {'Game.ini', 'Game.rgss3a', 'System/Options.dt'}
+GAME_FILES = {'Game.ini', 'Game.rgss3a', 'System/Options.dt', 'mkxpz-touch.json'}
+DEFAULT_TOUCH = Path(__file__).resolve().parents[1] / 'controls' / 'manor-ios.json'
 CHUNK_SIZE = 1024 * 1024
 
 
@@ -119,6 +120,8 @@ def package(runtime_path, game_path, output_path, build_id):
                 for path, member in files.items():
                     with open_game_file(member) as original, output.open((app / 'ManorGame' / path).as_posix(), 'w') as destination:
                         shutil.copyfileobj(original, destination, CHUNK_SIZE)
+                if PurePosixPath('mkxpz-touch.json') not in files:
+                    output.write(DEFAULT_TOUCH, (app / 'ManorGame' / 'mkxpz-touch.json').as_posix())
                 output.writestr((app / 'ManorGame' / 'Build.txt').as_posix(), build_id + '\n')
             staged.rename(output_path)
 
