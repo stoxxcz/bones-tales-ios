@@ -32,34 +32,94 @@ index 2e5b178..42a1d93 100644
              evalString(string, fname, &state);
              if (state)
                  break;
+diff --git a/app/jni/mkxp-z/src/display/gl/gl-meta.cpp b/app/jni/mkxp-z/src/display/gl/gl-meta.cpp
+index 8733449..42e3ba1 100644
+--- a/app/jni/mkxp-z/src/display/gl/gl-meta.cpp
++++ b/app/jni/mkxp-z/src/display/gl/gl-meta.cpp
+@@ -158,7 +158,7 @@ void blitBegin(TEXFBO &target)
+ 
+ void blitBeginScreen(const Vec2i &size)
+ {
+-	_blitBegin(FBO::ID(0), size);
++	_blitBegin(FBO::screen(), size);
+ }
+ 
+ void blitSource(TEXFBO &source)
+diff --git a/app/jni/mkxp-z/src/display/gl/gl-util.h b/app/jni/mkxp-z/src/display/gl/gl-util.h
+index 494c84a..32f2aa4 100644
+--- a/app/jni/mkxp-z/src/display/gl/gl-util.h
++++ b/app/jni/mkxp-z/src/display/gl/gl-util.h
+@@ -109,6 +109,14 @@ namespace FBO
+ {
+ 	DEF_GL_ID
+ 
++	// SDL owns the drawable. On iOS its EAGL framebuffer has a nonzero name.
++#ifdef MKXPZ_IOS
++	extern GLuint drawable;
++	static inline ID screen() { return ID(drawable); }
++#else
++	static inline ID screen() { return ID(0); }
++#endif
++
+ 	inline ID gen()
+ 	{
+ 		ID id;
+@@ -129,7 +137,7 @@ namespace FBO
+ 
+ 	static inline void unbind()
+ 	{
+-		bind(ID(0));
++		bind(screen());
+ 	}
+ 
+ 	static inline void setTarget(TEX::ID target, unsigned colorAttach = 0)
 diff --git a/app/jni/mkxp-z/src/display/graphics.cpp b/app/jni/mkxp-z/src/display/graphics.cpp
-index b5fb6ee..ab5b394 100644
+index b5fb6ee..de80fdd 100644
 --- a/app/jni/mkxp-z/src/display/graphics.cpp
 +++ b/app/jni/mkxp-z/src/display/graphics.cpp
-@@ -20,6 +20,9 @@
+@@ -20,6 +20,10 @@
   */
  
  #include "graphics.h"
++#include <cstdio>
 +#ifdef MKXPZ_IOS
 +extern "C" void manorStage(const char *);
 +#endif
  
  #ifdef MKXPZ_PORTABLE
  #include "portable/touchoverlay.h"
-@@ -997,6 +1000,11 @@ struct GraphicsPrivate {
+@@ -995,8 +999,28 @@ struct GraphicsPrivate {
+         TouchOverlay::draw(winSize.x, winSize.y);
+ #endif
          fpsLimiter.delay();
-         SDL_GL_SwapWindow(threadData->window);
-         
 +#ifdef MKXPZ_IOS
++        // Check a few startup frames before present discards their contents.
 +        static int bootFrames = 0;
-+        if (bootFrames < 15 && ++bootFrames == 15)
-+            manorStage(nullptr);
++        if (bootFrames < 240) {
++            ++bootFrames;
++            if (bootFrames == 15 || bootFrames == 90 || bootFrames == 240) {
++                GLenum error = gl.GetError();
++                FBO::unbind();
++                GLint target = 0;
++                gl.GetIntegerv(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &target);
++                unsigned char pixel[4] = {};
++                gl.ReadPixels(winSize.x / 2, winSize.y / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
++                char line[180];
++                snprintf(line, sizeof(line), "Frame %d FBO %d %dx%d GL=%x center=%u,%u,%u read=%x",
++                         bootFrames, target, winSize.x, winSize.y, error,
++                         pixel[0], pixel[1], pixel[2], gl.GetError());
++                manorStage(line);
++                manorStage(nullptr);
++            }
++        }
 +#endif
+         SDL_GL_SwapWindow(threadData->window);
+-        
          ++frameCount;
          
          threadData->ethread->notifyFrame();
 diff --git a/app/jni/mkxp-z/src/main.cpp b/app/jni/mkxp-z/src/main.cpp
-index 2d3d277..a9ddb50 100644
+index 2d3d277..25c76f7 100644
 --- a/app/jni/mkxp-z/src/main.cpp
 +++ b/app/jni/mkxp-z/src/main.cpp
 @@ -24,6 +24,11 @@
@@ -74,7 +134,20 @@ index 2d3d277..a9ddb50 100644
  #include <SDL_image.h>
  #include <SDL_sound.h>
  #include <SDL_ttf.h>
-@@ -80,6 +85,11 @@ extern "C" {
+@@ -42,6 +47,12 @@
+ #include "util/exception.h"
+ #include "display/gl/gl-debug.h"
+ #include "display/gl/gl-fun.h"
++#ifdef MKXPZ_IOS
++#include "display/gl/gl-util.h"
++#include <SDL_syswm.h>
++#include <cstdio>
++GLuint FBO::drawable = 0;
++#endif
+ #include "filesystem/filesystem.h"
+ #include "system/system.h"
+ 
+@@ -80,6 +91,11 @@ extern "C" {
  #endif
  #endif
  
@@ -86,7 +159,7 @@ index 2d3d277..a9ddb50 100644
  #ifndef MKXPZ_INIT_GL_LATER
  #define GLINIT_SHOWERROR(s) showInitError(s)
  #else
-@@ -133,10 +143,18 @@ int rgssThreadFun(void *userdata)
+@@ -133,10 +149,18 @@ int rgssThreadFun(void *userdata)
  
  	if (!threadData->glContext)
  		return 0;
@@ -105,7 +178,7 @@ index 2d3d277..a9ddb50 100644
  	// Setup OpenAL context
  	ALCcontext *alcCtx = alcCreateContext(threadData->alcDev, 0);
  
-@@ -148,6 +166,7 @@ int rgssThreadFun(void *userdata)
+@@ -148,6 +172,7 @@ int rgssThreadFun(void *userdata)
  	alcMakeContextCurrent(alcCtx);
  
  	try {
@@ -113,7 +186,7 @@ index 2d3d277..a9ddb50 100644
  		SharedState::initInstance(threadData);
  	} catch (const Exception &exc) {
  		rgssThreadError(threadData, exc.msg);
-@@ -156,6 +175,7 @@ int rgssThreadFun(void *userdata)
+@@ -156,6 +181,7 @@ int rgssThreadFun(void *userdata)
  	}
  
  	// Start script execution
@@ -121,7 +194,7 @@ index 2d3d277..a9ddb50 100644
  	scriptBinding->execute();
  
  	// Terminate execution
-@@ -181,6 +201,7 @@ static void printRgssVersion(int ver)
+@@ -181,6 +207,7 @@ static void printRgssVersion(int ver)
  
  static void rgssThreadError(RGSSThreadData *rtData, const std::string &msg)
  {
@@ -129,7 +202,7 @@ index 2d3d277..a9ddb50 100644
  	rtData->rgssErrorMsg = msg;
  	rtData->ethread->requestTerminate();
  	rtData->rqTermAck.set();
-@@ -215,6 +236,7 @@ static void setupWindowIcon(const Config &conf, SDL_Window *win)
+@@ -215,6 +242,7 @@ static void setupWindowIcon(const Config &conf, SDL_Window *win)
  
  int main(int argc, char *argv[])
  {
@@ -137,7 +210,7 @@ index 2d3d277..a9ddb50 100644
  	// Set SDL hints
  	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
  	SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
-@@ -294,6 +316,7 @@ int main(int argc, char *argv[])
+@@ -294,6 +322,7 @@ int main(int argc, char *argv[])
  
  #ifdef MKXPZ_PORTABLE
  	// No Java launcher here: argv[1], the current folder or the game picker
@@ -145,7 +218,7 @@ index 2d3d277..a9ddb50 100644
  	std::string portableGame = Portable::chooseGame(argc, argv);
  	if (portableGame.empty()) {
  		SDL_Quit();
-@@ -304,6 +327,7 @@ int main(int argc, char *argv[])
+@@ -304,6 +333,7 @@ int main(int argc, char *argv[])
  
  	// Load configuration
  	Config conf;
@@ -153,7 +226,7 @@ index 2d3d277..a9ddb50 100644
  	conf.read(argc, argv);
  
  #ifdef MKXPZ_PORTABLE
-@@ -448,6 +472,7 @@ int main(int argc, char *argv[])
+@@ -448,6 +478,7 @@ int main(int argc, char *argv[])
  #endif
  
  	// Open ALC audio device
@@ -161,7 +234,7 @@ index 2d3d277..a9ddb50 100644
  	ALCdevice *alcDev = alcOpenDevice(0);
  
  	if (!alcDev) {
-@@ -472,7 +497,18 @@ int main(int argc, char *argv[])
+@@ -472,7 +503,36 @@ int main(int argc, char *argv[])
  	EventThread eventThread;
  
  #ifndef MKXPZ_INIT_GL_LATER
@@ -170,6 +243,24 @@ index 2d3d277..a9ddb50 100644
 +#ifdef MKXPZ_IOS
 +	if (!glCtx)
 +		return 1;
++	// Read SDL's UIKit view on the main thread. Both the game and overlay
++	// must target this framebuffer, even after an offscreen render pass.
++	SDL_SysWMinfo info{};
++	SDL_VERSION(&info.version);
++	if (SDL_GetWindowWMInfo(win, &info) && info.subsystem == SDL_SYSWM_UIKIT)
++		FBO::drawable = info.info.uikit.framebuffer;
++	if (!FBO::drawable) {
++		GLint current = 0;
++		gl.GetIntegerv(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &current);
++		FBO::drawable = static_cast<GLuint>(current);
++	}
++	if (!FBO::drawable) {
++		manorStage("No SDL drawable framebuffer");
++		showInitError("Missing iOS drawable framebuffer");
++		SDL_GL_DeleteContext(glCtx);
++		return 1;
++	}
++	FBO::unbind();
 +	// Release EAGL on the main thread before the render thread takes ownership.
 +	if (SDL_GL_MakeCurrent(win, nullptr) != 0) {
 +		showInitError(std::string("Error releasing iOS GL context: ") + SDL_GetError());
@@ -180,7 +271,19 @@ index 2d3d277..a9ddb50 100644
  #else
  	SDL_GLContext glCtx = NULL;
  #endif
-@@ -494,9 +530,15 @@ int main(int argc, char *argv[])
+@@ -484,6 +544,11 @@ int main(int argc, char *argv[])
+ 	rtData.windowSizeMsg.post(Vec2i(winW, winH));
+ 
+ 	SDL_GL_GetDrawableSize(win, &drwW, &drwH);
++#ifdef MKXPZ_IOS
++	char drawableLog[128];
++	snprintf(drawableLog, sizeof(drawableLog), "05 SDL framebuffer %u, drawable %dx%d", FBO::drawable, drwW, drwH);
++	manorStage(drawableLog);
++#endif
+ 	rtData.drawableSizeMsg.post(Vec2i(drwW, drwH));
+ 
+ 	// Load and post key bindings
+@@ -494,9 +559,15 @@ int main(int argc, char *argv[])
  	initTouchBar(win, conf);
  #endif
  
@@ -320,7 +423,7 @@ index 097304e..263c884 100644
  cmake --build "$B/engine" -j"$JOBS"
 diff --git a/app/jni/mkxp-z/src/portable/ios-boot.m b/app/jni/mkxp-z/src/portable/ios-boot.m
 new file mode 100644
-index 0000000..7d2a3c4
+index 0000000..f1e9f6a
 --- /dev/null
 +++ b/app/jni/mkxp-z/src/portable/ios-boot.m
 @@ -0,0 +1,49 @@
@@ -362,7 +465,7 @@ index 0000000..7d2a3c4
 +                label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
 +            }
 +            label.frame = CGRectMake(0, window.bounds.size.height - 65, window.bounds.size.width, 36);
-+            label.text = [@"Fix 2   Р В Р вЂ Р В РІР‚С™Р РЋРЎвЂє   " stringByAppendingString:message];
++            label.text = [@"Fix 3  |  " stringByAppendingString:message];
 +            [window addSubview:label];
 +        };
 +        if ([NSThread isMainThread]) {
