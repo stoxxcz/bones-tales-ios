@@ -73,19 +73,17 @@ index c8d92af..77fce68 100644
  		char buf[4096];
  		std::string g = realpath(argv[1], buf) ? buf : argv[1];
 diff --git a/platforms/CMakeLists.txt b/platforms/CMakeLists.txt
-index 023ab2d..2578146 100644
+index 023ab2d..5273f9a 100644
 --- a/platforms/CMakeLists.txt
 +++ b/platforms/CMakeLists.txt
-@@ -17,6 +17,9 @@ set(MKXPZ_DEPS_PREFIX "" CACHE PATH "Prefix with Ruby (and on iOS every other li
- option(MKXPZ_MINIFFI "Win32API emulation through dlsym (not on iOS)" ON)
+@@ -74,6 +74,7 @@ endif()
+ list(TRANSFORM SRC PREPEND "${ENGINE}/")
  
- set(CMAKE_CXX_STANDARD 14)
-+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-+  set(CMAKE_CXX_STANDARD 17)
-+endif()
- set(CMAKE_CXX_STANDARD_REQUIRED ON)
- if(NOT CMAKE_BUILD_TYPE)
-   set(CMAKE_BUILD_TYPE Release)
+ if(IOS)
++  set_property(SOURCE "${ENGINE}/src/portable/platform.cpp" APPEND PROPERTY COMPILE_OPTIONS -std=c++17)
+   add_executable(mkxpz MACOSX_BUNDLE ${SRC} ${MKXPZ_IOS_EXTRA_SOURCES})
+ else()
+   add_executable(mkxpz ${SRC})
 diff --git a/platforms/ios/Info.plist.in b/platforms/ios/Info.plist.in
 index e0da1c8..183d0f6 100644
 --- a/platforms/ios/Info.plist.in

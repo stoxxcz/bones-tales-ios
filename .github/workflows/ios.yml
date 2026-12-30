@@ -38,7 +38,8 @@ jobs:
           for tool in autoconf automake libtool pkg-config bison ruby@3.3; do
             brew list --versions "$tool" >/dev/null || brew install "$tool"
           done
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: ios-deps
         with:
           path: |
             mkxp-z/build/ios/deps
@@ -52,6 +53,13 @@ jobs:
           lipo -verify_arch arm64 build/ios/Payload/mkxp-z.app/mkxp-z
           mv dist/mkxp-z-*-ios.ipa dist/BonesTales-runtime.ipa
           unzip -tq dist/BonesTales-runtime.ipa
+      - uses: actions/cache/save@v4
+        if: always() && steps.ios-deps.outputs.cache-hit != 'true'
+        with:
+          path: |
+            mkxp-z/build/ios/deps
+            mkxp-z/build/ios/.done-*
+          key: ${{ steps.ios-deps.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: BonesTales-runtime
