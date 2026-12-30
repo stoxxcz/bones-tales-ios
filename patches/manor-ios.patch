@@ -1,5 +1,203 @@
+diff --git a/app/jni/mkxp-z/binding/binding-mri.cpp b/app/jni/mkxp-z/binding/binding-mri.cpp
+index 2e5b178..42a1d93 100644
+--- a/app/jni/mkxp-z/binding/binding-mri.cpp
++++ b/app/jni/mkxp-z/binding/binding-mri.cpp
+@@ -901,7 +901,13 @@ bool evalScript(VALUE string, const char *filename)
+ 
+ #define SCRIPT_SECTION_FMT (rgssVer >= 3 ? "{%04ld}" : "Section%03ld")
+ 
++#ifdef MKXPZ_IOS
++extern "C" void manorStage(const char *);
++#endif
+ static void runRMXPScripts(BacktraceData &btData) {
++#ifdef MKXPZ_IOS
++    manorStage("10 Loading scripts");
++#endif
+     const Config &conf = shState->rtData().config;
+     const std::string &scriptPack = conf.game.scripts;
+     
+@@ -1038,6 +1044,15 @@ static void runRMXPScripts(BacktraceData &btData) {
+             
+             int state;
+             
++#ifdef MKXPZ_IOS
++            static bool booting = true;
++            if (booting) {
++                char stage[160];
++                snprintf(stage, sizeof(stage), "11 Script %ld: %s", (long)i, scriptName);
++                manorStage(stage);
++                if (!strcmp(scriptName, "Main")) booting = false;
++            }
++#endif
+             evalString(string, fname, &state);
+             if (state)
+                 break;
+diff --git a/app/jni/mkxp-z/src/display/graphics.cpp b/app/jni/mkxp-z/src/display/graphics.cpp
+index b5fb6ee..ab5b394 100644
+--- a/app/jni/mkxp-z/src/display/graphics.cpp
++++ b/app/jni/mkxp-z/src/display/graphics.cpp
+@@ -20,6 +20,9 @@
+  */
+ 
+ #include "graphics.h"
++#ifdef MKXPZ_IOS
++extern "C" void manorStage(const char *);
++#endif
+ 
+ #ifdef MKXPZ_PORTABLE
+ #include "portable/touchoverlay.h"
+@@ -997,6 +1000,11 @@ struct GraphicsPrivate {
+         fpsLimiter.delay();
+         SDL_GL_SwapWindow(threadData->window);
+         
++#ifdef MKXPZ_IOS
++        static int bootFrames = 0;
++        if (bootFrames < 15 && ++bootFrames == 15)
++            manorStage(nullptr);
++#endif
+         ++frameCount;
+         
+         threadData->ethread->notifyFrame();
+diff --git a/app/jni/mkxp-z/src/main.cpp b/app/jni/mkxp-z/src/main.cpp
+index 2d3d277..a9ddb50 100644
+--- a/app/jni/mkxp-z/src/main.cpp
++++ b/app/jni/mkxp-z/src/main.cpp
+@@ -24,6 +24,11 @@
+ #endif
+ 
+ #include <SDL.h>
++#ifdef MKXPZ_IOS
++extern "C" void manorStage(const char *);
++#else
++#define manorStage(s) ((void)0)
++#endif
+ #include <SDL_image.h>
+ #include <SDL_sound.h>
+ #include <SDL_ttf.h>
+@@ -80,6 +85,11 @@ extern "C" {
+ #endif
+ #endif
+ 
++#ifdef MKXPZ_IOS
++// SDL creates and attaches a UIKit view when it creates the context.
++#undef MKXPZ_INIT_GL_LATER
++#endif
++
+ #ifndef MKXPZ_INIT_GL_LATER
+ #define GLINIT_SHOWERROR(s) showInitError(s)
+ #else
+@@ -133,10 +143,18 @@ int rgssThreadFun(void *userdata)
+ 
+ 	if (!threadData->glContext)
+ 		return 0;
++#else
++#ifdef MKXPZ_IOS
++	if (SDL_GL_MakeCurrent(threadData->window, threadData->glContext) != 0) {
++		rgssThreadError(threadData, std::string("Error binding iOS GL context: ") + SDL_GetError());
++		return 0;
++	}
+ #else
+ 	SDL_GL_MakeCurrent(threadData->window, threadData->glContext);
++#endif
+ #endif
+ 
++	manorStage("07 Audio context");
+ 	// Setup OpenAL context
+ 	ALCcontext *alcCtx = alcCreateContext(threadData->alcDev, 0);
+ 
+@@ -148,6 +166,7 @@ int rgssThreadFun(void *userdata)
+ 	alcMakeContextCurrent(alcCtx);
+ 
+ 	try {
++		manorStage("08 Resources");
+ 		SharedState::initInstance(threadData);
+ 	} catch (const Exception &exc) {
+ 		rgssThreadError(threadData, exc.msg);
+@@ -156,6 +175,7 @@ int rgssThreadFun(void *userdata)
+ 	}
+ 
+ 	// Start script execution
++	manorStage("09 Ruby");
+ 	scriptBinding->execute();
+ 
+ 	// Terminate execution
+@@ -181,6 +201,7 @@ static void printRgssVersion(int ver)
+ 
+ static void rgssThreadError(RGSSThreadData *rtData, const std::string &msg)
+ {
++	manorStage(msg.c_str());
+ 	rtData->rgssErrorMsg = msg;
+ 	rtData->ethread->requestTerminate();
+ 	rtData->rqTermAck.set();
+@@ -215,6 +236,7 @@ static void setupWindowIcon(const Config &conf, SDL_Window *win)
+ 
+ int main(int argc, char *argv[])
+ {
++	manorStage("01 SDL");
+ 	// Set SDL hints
+ 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+ 	SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
+@@ -294,6 +316,7 @@ int main(int argc, char *argv[])
+ 
+ #ifdef MKXPZ_PORTABLE
+ 	// No Java launcher here: argv[1], the current folder or the game picker
++	manorStage("02 Game files");
+ 	std::string portableGame = Portable::chooseGame(argc, argv);
+ 	if (portableGame.empty()) {
+ 		SDL_Quit();
+@@ -304,6 +327,7 @@ int main(int argc, char *argv[])
+ 
+ 	// Load configuration
+ 	Config conf;
++	manorStage("03 Configuration");
+ 	conf.read(argc, argv);
+ 
+ #ifdef MKXPZ_PORTABLE
+@@ -448,6 +472,7 @@ int main(int argc, char *argv[])
+ #endif
+ 
+ 	// Open ALC audio device
++	manorStage("04 Audio device");
+ 	ALCdevice *alcDev = alcOpenDevice(0);
+ 
+ 	if (!alcDev) {
+@@ -472,7 +497,18 @@ int main(int argc, char *argv[])
+ 	EventThread eventThread;
+ 
+ #ifndef MKXPZ_INIT_GL_LATER
++	manorStage("05 OpenGL");
+ 	SDL_GLContext glCtx = initGL(win, conf, 0);
++#ifdef MKXPZ_IOS
++	if (!glCtx)
++		return 1;
++	// Release EAGL on the main thread before the render thread takes ownership.
++	if (SDL_GL_MakeCurrent(win, nullptr) != 0) {
++		showInitError(std::string("Error releasing iOS GL context: ") + SDL_GetError());
++		SDL_GL_DeleteContext(glCtx);
++		return 1;
++	}
++#endif
+ #else
+ 	SDL_GLContext glCtx = NULL;
+ #endif
+@@ -494,9 +530,15 @@ int main(int argc, char *argv[])
+ 	initTouchBar(win, conf);
+ #endif
+ 
++	manorStage("06 Starting game thread");
+ 	// Start RGSS thread
+ 	SDL_Thread *rgssThread = SDL_CreateThread(rgssThreadFun, "rgss", &rtData);
+ 
++	if (!rgssThread) {
++		showInitError(SDL_GetError());
++		return 1;
++	}
++
+ 	// Start events processing
+ 	eventThread.process(rtData);
+ 
 diff --git a/app/jni/mkxp-z/src/portable/platform.cpp b/app/jni/mkxp-z/src/portable/platform.cpp
-index c8d92af..9bf9535 100644
+index c8d92af..37a3284 100644
 --- a/app/jni/mkxp-z/src/portable/platform.cpp
 +++ b/app/jni/mkxp-z/src/portable/platform.cpp
 @@ -22,6 +22,12 @@
@@ -29,7 +227,7 @@ index c8d92af..9bf9535 100644
 +	    buildId.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-.") != std::string::npos)
 +		throw std::runtime_error("The bundled game is missing a valid build identifier.");
 +
-+	const fs::path destination = fs::path(documentsDir()) / ("Manor-" + buildId);
++	const fs::path destination = fs::path(documentsDir()) / ("Manor-" + buildId + "-fix2");
 +	if (isGameDir(destination.string()))
 +		return destination.string();
 +
@@ -76,14 +274,16 @@ index c8d92af..9bf9535 100644
  		char buf[4096];
  		std::string g = realpath(argv[1], buf) ? buf : argv[1];
 diff --git a/platforms/CMakeLists.txt b/platforms/CMakeLists.txt
-index 023ab2d..5273f9a 100644
+index 023ab2d..74d397f 100644
 --- a/platforms/CMakeLists.txt
 +++ b/platforms/CMakeLists.txt
-@@ -74,6 +74,7 @@ endif()
+@@ -74,6 +74,9 @@ endif()
  list(TRANSFORM SRC PREPEND "${ENGINE}/")
  
  if(IOS)
 +  set_property(SOURCE "${ENGINE}/src/portable/platform.cpp" APPEND PROPERTY COMPILE_OPTIONS -std=c++17)
++  enable_language(OBJC)
++  list(APPEND SRC "${ENGINE}/src/portable/ios-boot.m")
    add_executable(mkxpz MACOSX_BUNDLE ${SRC} ${MKXPZ_IOS_EXTRA_SOURCES})
  else()
    add_executable(mkxpz ${SRC})
@@ -118,52 +318,58 @@ index 097304e..263c884 100644
    -DMACOSX_BUNDLE_BUNDLE_VERSION="$VERSION" \
    -DMACOSX_BUNDLE_SHORT_VERSION_STRING="$VERSION"
  cmake --build "$B/engine" -j"$JOBS"
-diff --git a/app/jni/mkxp-z/src/main.cpp b/app/jni/mkxp-z/src/main.cpp
-index 2d3d277..04bb7dd 100644
---- a/app/jni/mkxp-z/src/main.cpp
-+++ b/app/jni/mkxp-z/src/main.cpp
-@@ -80,6 +80,11 @@ extern "C" {
- #endif
- #endif
- 
-+#ifdef MKXPZ_IOS
-+// SDL creates and attaches a UIKit view when it creates the context.
-+#undef MKXPZ_INIT_GL_LATER
-+#endif
+diff --git a/app/jni/mkxp-z/src/portable/ios-boot.m b/app/jni/mkxp-z/src/portable/ios-boot.m
+new file mode 100644
+index 0000000..7d2a3c4
+--- /dev/null
++++ b/app/jni/mkxp-z/src/portable/ios-boot.m
+@@ -0,0 +1,49 @@
 +
- #ifndef MKXPZ_INIT_GL_LATER
- #define GLINIT_SHOWERROR(s) showInitError(s)
- #else
-@@ -133,8 +138,15 @@ int rgssThreadFun(void *userdata)
- 
- 	if (!threadData->glContext)
- 		return 0;
-+#else
-+#ifdef MKXPZ_IOS
-+	if (SDL_GL_MakeCurrent(threadData->window, threadData->glContext) != 0) {
-+		rgssThreadError(threadData, std::string("Error binding iOS GL context: ") + SDL_GetError());
-+		return 0;
-+	}
- #else
- 	SDL_GL_MakeCurrent(threadData->window, threadData->glContext);
++#import <UIKit/UIKit.h>
++#import <QuartzCore/QuartzCore.h>
++#include <stdio.h>
++#include <string.h>
++
++// Render thread updates never wait for the UI.
++void manorStage(const char *stage) {
++    @autoreleasepool {
++        NSString *message = stage ? [NSString stringWithUTF8String:stage] : nil;
++        NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Manor-start.log"];
++        FILE *file = fopen(path.fileSystemRepresentation, stage && !strcmp(stage, "01 SDL") ? "w" : "a");
++        if (file) {
++            fprintf(file, "%.2f %s\n", [NSProcessInfo processInfo].systemUptime, stage ?: "Frames ready");
++            fclose(file);
++        }
++        void (^refresh)(void) = ^{
++            static UILabel *label;
++            if (!message) {
++                [label removeFromSuperview];
++                #if !__has_feature(objc_arc)
++                [label release];
 +#endif
- #endif
- 
- 	// Setup OpenAL context
-@@ -473,6 +485,16 @@ int main(int argc, char *argv[])
- 
- #ifndef MKXPZ_INIT_GL_LATER
- 	SDL_GLContext glCtx = initGL(win, conf, 0);
-+#ifdef MKXPZ_IOS
-+	if (!glCtx)
-+		return 1;
-+	// Release EAGL on the main thread before the render thread takes ownership.
-+	if (SDL_GL_MakeCurrent(win, nullptr) != 0) {
-+		showInitError(std::string("Error releasing iOS GL context: ") + SDL_GetError());
-+		SDL_GL_DeleteContext(glCtx);
-+		return 1;
-+	}
-+#endif
- #else
- 	SDL_GLContext glCtx = NULL;
- #endif
++                label = nil;
++                return;
++            }
++            UIWindow *window = [UIApplication sharedApplication].keyWindow;
++            if (!window) return;
++            if (!label) {
++                label = [[UILabel alloc] initWithFrame:CGRectZero];
++                label.backgroundColor = [UIColor colorWithWhite:0.09 alpha:0.92];
++                label.textColor = UIColor.whiteColor;
++                label.textAlignment = NSTextAlignmentCenter;
++                label.font = [UIFont systemFontOfSize:15];
++                label.userInteractionEnabled = NO;
++                label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
++            }
++            label.frame = CGRectMake(0, window.bounds.size.height - 65, window.bounds.size.width, 36);
++            label.text = [@"Fix 2   Р В Р вЂ Р В РІР‚С™Р РЋРЎвЂє   " stringByAppendingString:message];
++            [window addSubview:label];
++        };
++        if ([NSThread isMainThread]) {
++            refresh();
++            [CATransaction flush];
++        } else {
++            dispatch_async(dispatch_get_main_queue(), refresh);
++        }
++    }
++}
