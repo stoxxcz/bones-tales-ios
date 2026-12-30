@@ -11,15 +11,15 @@ on:
       runner:
         description: GitHub-hosted macOS image
         type: choice
-        options: [macos-26, macos-15]
-        default: macos-26
+        options: [macos-15-intel, macos-26, macos-15]
+        default: macos-15-intel
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
           path: |
             mkxp-z/build/ios/deps
             mkxp-z/build/ios/.done-*
-          key: ios-arm64-${{ runner.os }}-${{ hashFiles('mkxp-z/deps.json', 'mkxp-z/platforms/ios/build.sh') }}
+          key: ios-arm64-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mkxp-z/deps.json', 'mkxp-z/platforms/ios/build.sh') }}
       - name: Build arm64 runtime
         working-directory: mkxp-z
         run: |
