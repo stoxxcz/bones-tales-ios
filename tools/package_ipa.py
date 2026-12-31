@@ -80,7 +80,7 @@ def validate_game(files):
         raise ValueError('The game directory is missing its Audio assets.')
 
 
-def package(runtime_path, game_path, output_path, build_id):
+def package(runtime_path, game_path, output_path, build_id, icon_dir=None):
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-(?:en|ru)', build_id):
         raise ValueError('Use a build identifier like 0.31.4-en or 0.31.4-ru.')
     if output_path.exists():
@@ -107,6 +107,38 @@ def package(runtime_path, game_path, output_path, build_id):
         version = build_id.partition('-')[0]
         info['CFBundleShortVersionString'] = version
         info['CFBundleVersion'] = version
+        orientations = ['UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']
+        phone_icons = ['AppIcon60x60']
+        tablet_icons = phone_icons + ['AppIcon76x76', 'AppIcon83.5x83.5']
+        info.update({
+            'CFBundleName': 'Bones’ Tales',
+            'CFBundleDisplayName': 'Байки из Склепа: Поместье',
+            'CFBundleDevelopmentRegion': 'ru',
+            'CFBundleSupportedPlatforms': ['iPhoneOS'],
+            'CFBundleIconFile': 'AppIcon60x60',
+            'CFBundleIconFiles': phone_icons,
+            'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': phone_icons}},
+            'CFBundleIcons~ipad': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': tablet_icons}},
+            'LSRequiresIPhoneOS': True,
+            'MinimumOSVersion': '14.0',
+            'UIDeviceFamily': [1, 2],
+            'UIRequiredDeviceCapabilities': ['arm64'],
+            'UILaunchScreen': {},
+            'UIRequiresFullScreen': True,
+            'UIStatusBarHidden': True,
+            'UIViewControllerBasedStatusBarAppearance': False,
+            'UISupportedInterfaceOrientations': orientations,
+            'UISupportedInterfaceOrientations~ipad': orientations,
+            'UIFileSharingEnabled': True,
+            'LSSupportsOpeningDocumentsInPlace': True,
+        })
+        icons = {}
+        if icon_dir is not None:
+            for icon in icon_dir.glob('AppIcon*.png'):
+                if icon.is_file() and not icon.is_symlink():
+                    icons[app / icon.name] = icon
+            if app / 'AppIcon60x60@2x.png' not in icons or app / 'AppIcon60x60@3x.png' not in icons:
+                raise ValueError('The icon folder needs the 120px and 180px iPhone icons.')
 
         with tempfile.TemporaryDirectory(dir=output_path.parent) as temp:
             staged = Path(temp) / output_path.name
@@ -115,8 +147,12 @@ def package(runtime_path, game_path, output_path, build_id):
                     if path == info_path:
                         output.writestr(path.as_posix(), plistlib.dumps(info))
                         continue
+                    if path in icons:
+                        continue
                     with runtime.open(member) as original, output.open(member, 'w') as destination:
                         shutil.copyfileobj(original, destination, CHUNK_SIZE)
+                for path, icon in icons.items():
+                    output.write(icon, path.as_posix())
                 for path, member in files.items():
                     with open_game_file(member) as original, output.open((app / 'ManorGame' / path).as_posix(), 'w') as destination:
                         shutil.copyfileobj(original, destination, CHUNK_SIZE)
@@ -132,9 +168,10 @@ def main():
     parser.add_argument('game', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--build-id', required=True)
+    parser.add_argument('--icon-dir', type=Path)
     args = parser.parse_args()
     try:
-        package(args.runtime, args.game, args.output, args.build_id)
+        package(args.runtime, args.game, args.output, args.build_id, args.icon_dir)
     except (OSError, ValueError) as error:
         parser.exit(1, f'{error}\n')
     print(args.output)
