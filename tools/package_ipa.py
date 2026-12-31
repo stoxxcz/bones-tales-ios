@@ -81,8 +81,8 @@ def validate_game(files):
 
 
 def package(runtime_path, game_path, output_path, build_id, icon_dir=None):
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-(?:en|ru)', build_id):
-        raise ValueError('Use a build identifier like 0.31.4-en or 0.31.4-ru.')
+    if not re.fullmatch(r'[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}-(?:en|ru)(?:-r[0-9]{1,6})?', build_id):
+        raise ValueError('Use a build identifier like 0.31.4-en, 0.31.4-ru or 0.31.4-ru-r8.')
     if output_path.exists():
         raise FileExistsError(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
