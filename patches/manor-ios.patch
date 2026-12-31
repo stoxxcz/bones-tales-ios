@@ -173,10 +173,10 @@ index 494c84a..32f2aa4 100644
  
  	static inline void setTarget(TEX::ID target, unsigned colorAttach = 0)
 diff --git a/app/jni/mkxp-z/src/display/graphics.cpp b/app/jni/mkxp-z/src/display/graphics.cpp
-index b5fb6ee..169f7e0 100644
+index b5fb6ee..2d2323d 100644
 --- a/app/jni/mkxp-z/src/display/graphics.cpp
 +++ b/app/jni/mkxp-z/src/display/graphics.cpp
-@@ -20,6 +20,14 @@
+@@ -20,6 +20,15 @@
   */
  
  #include "graphics.h"
@@ -184,6 +184,7 @@ index b5fb6ee..169f7e0 100644
 +#ifdef MKXPZ_IOS
 +extern "C" void manorStage(const char *);
 +extern "C" bool manorApplicationInactive();
++extern "C" void ManorUIKitDrawableSize(int *, int *);
 +#include <alc.h>
 +void manorPauseAudio(ALCdevice *, bool);
 +#include "portable/ios-dialogue.h"
@@ -191,7 +192,38 @@ index b5fb6ee..169f7e0 100644
  
  #ifdef MKXPZ_PORTABLE
  #include "portable/touchoverlay.h"
-@@ -991,12 +999,35 @@ struct GraphicsPrivate {
+@@ -955,12 +964,24 @@ struct GraphicsPrivate {
+     }
+     
+     void checkResize(bool skipIntScaleBuffer = false) {
+-        if (threadData->windowSizeMsg.poll(winSize)) {
+-            /* Query the actual size in pixels, not units */
+-            Vec2i drawableSize(winSize);
+-            threadData->drawableSizeMsg.poll(drawableSize);
+-            
+-            backingScaleFactor = drawableSize.x / winSize.x;
++        Vec2i windowSize;
++        const bool resized = threadData->windowSizeMsg.poll(windowSize);
++        Vec2i drawableSize(winSize);
++#ifdef MKXPZ_IOS
++        ManorUIKitDrawableSize(&drawableSize.x, &drawableSize.y);
++        if (drawableSize.x <= 0 || drawableSize.y <= 0)
++            return;
++        if (!resized && drawableSize == winSize)
++            return;
++#else
++        if (!resized)
++            return;
++        drawableSize = windowSize;
++        threadData->drawableSizeMsg.poll(drawableSize);
++#endif
++        if (drawableSize.x > 0 && drawableSize.y > 0) {
++            if (resized && windowSize.x > 0)
++                backingScaleFactor = float(drawableSize.x) / windowSize.x;
+             winSize = drawableSize;
+             
+             /* Make sure integer buffers are rebuilt before screen offsets are
+@@ -991,12 +1012,35 @@ struct GraphicsPrivate {
      }
      
      void swapGLBuffer() {
@@ -228,7 +260,7 @@ index b5fb6ee..169f7e0 100644
          ++frameCount;
          
          threadData->ethread->notifyFrame();
-@@ -1092,6 +1123,21 @@ struct GraphicsPrivate {
+@@ -1092,6 +1136,21 @@ struct GraphicsPrivate {
      }
      
      void checkSyncLock() {
@@ -298,7 +330,7 @@ index 9e08107..c9c8d97 100644
  			return 0;
  
 diff --git a/app/jni/mkxp-z/src/main.cpp b/app/jni/mkxp-z/src/main.cpp
-index 2d3d277..6f96d73 100644
+index 2d3d277..97637b9 100644
 --- a/app/jni/mkxp-z/src/main.cpp
 +++ b/app/jni/mkxp-z/src/main.cpp
 @@ -24,6 +24,12 @@
@@ -392,7 +424,7 @@ index 2d3d277..6f96d73 100644
  	rtData->rgssErrorMsg = msg;
  	rtData->ethread->requestTerminate();
  	rtData->rqTermAck.set();
-@@ -215,6 +247,10 @@ static void setupWindowIcon(const Config &conf, SDL_Window *win)
+@@ -215,13 +247,16 @@ static void setupWindowIcon(const Config &conf, SDL_Window *win)
  
  int main(int argc, char *argv[])
  {
@@ -403,7 +435,16 @@ index 2d3d277..6f96d73 100644
  	// Set SDL hints
  	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
  	SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
-@@ -294,6 +330,7 @@ int main(int argc, char *argv[])
+ 
+-#ifdef MKXPZ_BUILD_ANDROID
+-	// Lock orientations to landscape
+-	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
++#if defined(MKXPZ_BUILD_ANDROID) || defined(MKXPZ_IOS)
++	SDL_SetHintWithPriority(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight", SDL_HINT_OVERRIDE);
+ #endif
+ 
+ #ifdef GLES2_HEADER
+@@ -294,6 +329,7 @@ int main(int argc, char *argv[])
  
  #ifdef MKXPZ_PORTABLE
  	// No Java launcher here: argv[1], the current folder or the game picker
@@ -411,7 +452,7 @@ index 2d3d277..6f96d73 100644
  	std::string portableGame = Portable::chooseGame(argc, argv);
  	if (portableGame.empty()) {
  		SDL_Quit();
-@@ -304,6 +341,7 @@ int main(int argc, char *argv[])
+@@ -304,6 +340,7 @@ int main(int argc, char *argv[])
  
  	// Load configuration
  	Config conf;
@@ -419,7 +460,7 @@ index 2d3d277..6f96d73 100644
  	conf.read(argc, argv);
  
  #ifdef MKXPZ_PORTABLE
-@@ -448,6 +486,7 @@ int main(int argc, char *argv[])
+@@ -448,6 +485,7 @@ int main(int argc, char *argv[])
  #endif
  
  	// Open ALC audio device
@@ -427,7 +468,7 @@ index 2d3d277..6f96d73 100644
  	ALCdevice *alcDev = alcOpenDevice(0);
  
  	if (!alcDev) {
-@@ -472,7 +511,36 @@ int main(int argc, char *argv[])
+@@ -472,7 +510,36 @@ int main(int argc, char *argv[])
  	EventThread eventThread;
  
  #ifndef MKXPZ_INIT_GL_LATER
@@ -464,7 +505,7 @@ index 2d3d277..6f96d73 100644
  #else
  	SDL_GLContext glCtx = NULL;
  #endif
-@@ -484,6 +552,11 @@ int main(int argc, char *argv[])
+@@ -484,6 +551,11 @@ int main(int argc, char *argv[])
  	rtData.windowSizeMsg.post(Vec2i(winW, winH));
  
  	SDL_GL_GetDrawableSize(win, &drwW, &drwH);
@@ -476,7 +517,7 @@ index 2d3d277..6f96d73 100644
  	rtData.drawableSizeMsg.post(Vec2i(drwW, drwH));
  
  	// Load and post key bindings
-@@ -494,9 +567,15 @@ int main(int argc, char *argv[])
+@@ -494,9 +566,15 @@ int main(int argc, char *argv[])
  	initTouchBar(win, conf);
  #endif
  
@@ -493,7 +534,7 @@ index 2d3d277..6f96d73 100644
  	eventThread.process(rtData);
  
 diff --git a/app/jni/mkxp-z/src/portable/platform.cpp b/app/jni/mkxp-z/src/portable/platform.cpp
-index c8d92af..d7d92f5 100644
+index c8d92af..b22205b 100644
 --- a/app/jni/mkxp-z/src/portable/platform.cpp
 +++ b/app/jni/mkxp-z/src/portable/platform.cpp
 @@ -22,6 +22,12 @@
@@ -523,7 +564,7 @@ index c8d92af..d7d92f5 100644
 +	    buildId.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-.") != std::string::npos)
 +		throw std::runtime_error("The bundled game is missing a valid build identifier.");
 +
-+	const fs::path destination = fs::path(documentsDir()) / ("Manor-" + buildId + "-fix6");
++	const fs::path destination = fs::path(documentsDir()) / ("Manor-" + buildId + "-fix7");
 +	if (isGameDir(destination.string()))
 +		return destination.string();
 +
@@ -1062,10 +1103,24 @@ index e0da1c8..183d0f6 100644
  	<key>CFBundleShortVersionString</key><string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
  	<key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
 diff --git a/platforms/ios/build.sh b/platforms/ios/build.sh
-index 097304e..263c884 100644
+index 097304e..06a6b87 100644
 --- a/platforms/ios/build.sh
 +++ b/platforms/ios/build.sh
-@@ -137,7 +137,7 @@ fi
+@@ -68,7 +68,12 @@ at() { # name srcdir [configure args...]   (autotools, built in a copy)
+ J="$ROOT/app/jni"
+ 
+ # --------------------------------------------------------------- libraries
+-cm SDL2 "$J/SDL2" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF
++if [ ! -f "$B/.done-SDL2-manor-drawable" ]; then
++  if ! git -C "$J/SDL2" apply --reverse --check "$ROOT/platforms/ios/sdl-drawable.patch" >/dev/null 2>&1; then
++    git -C "$J/SDL2" apply "$ROOT/platforms/ios/sdl-drawable.patch"
++  fi
++fi
++cm SDL2-manor-drawable "$J/SDL2" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF
+ cm ogg "$J/libogg" -DINSTALL_DOCS=OFF
+ cm vorbis "$J/libvorbis"
+ cm theora "$ROOT/platforms/ios/theora" -DTHEORA_SRC="$J/libtheora"
+@@ -137,7 +142,7 @@ fi
  echo "== mkxp-z"
  cmake -S platforms -B "$B/engine" "${CMAKE_IOS[@]}" -DMKXPZ_DEPS_PREFIX="$P" -DMKXPZ_MINIFFI=OFF \
    -DMACOSX_BUNDLE_INFO_PLIST="$ROOT/platforms/ios/Info.plist.in" \
@@ -1076,7 +1131,7 @@ index 097304e..263c884 100644
  cmake --build "$B/engine" -j"$JOBS"
 diff --git a/app/jni/mkxp-z/src/portable/ios-boot.m b/app/jni/mkxp-z/src/portable/ios-boot.m
 new file mode 100644
-index 0000000..0fa9f5a
+index 0000000..d814b18
 --- /dev/null
 +++ b/app/jni/mkxp-z/src/portable/ios-boot.m
 @@ -0,0 +1,49 @@
@@ -1118,7 +1173,7 @@ index 0000000..0fa9f5a
 +                label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
 +            }
 +            label.frame = CGRectMake(0, window.bounds.size.height - 65, window.bounds.size.width, 36);
-+            label.text = [@"Fix 6  |  " stringByAppendingString:message];
++            label.text = [@"Fix 7  |  " stringByAppendingString:message];
 +            [window addSubview:label];
 +        };
 +        if ([NSThread isMainThread]) {
@@ -1544,3 +1599,104 @@ index 0000000..24cfe44
 +void draw(const Vec2i &drawable, const Vec2i &offset, const Vec2i &size, const Vec2i &logical, int brightness);
 +void shutdownGL();
 +}
+diff --git a/platforms/ios/sdl-drawable.patch b/platforms/ios/sdl-drawable.patch
+new file mode 100644
+index 0000000..7b7ebdd
+--- /dev/null
++++ b/platforms/ios/sdl-drawable.patch
+@@ -0,0 +1,95 @@
++--- a/src/video/uikit/SDL_uikitopenglview.m
+++++ b/src/video/uikit/SDL_uikitopenglview.m
++@@ -46,6 +46,9 @@
++     int samples;
++ 
++     BOOL retainedBacking;
+++    CAEAGLLayer *drawableLayer;
+++    SDL_atomic_t needsDrawableResize;
+++    int layoutWidth, layoutHeight;
++ }
++ 
++ @synthesize context;
++@@ -107,6 +110,7 @@
++         }
++ 
++         eaglLayer = (CAEAGLLayer *)self.layer;
+++        drawableLayer = eaglLayer;
++ 
++         eaglLayer.opaque = YES;
++         eaglLayer.drawableProperties = @{
++@@ -227,7 +231,7 @@
++     glGetIntegerv(GL_RENDERBUFFER_BINDING, &prevRenderbuffer);
++ 
++     glBindRenderbuffer(GL_RENDERBUFFER, viewRenderbuffer);
++-    [context renderbufferStorage:GL_RENDERBUFFER fromDrawable:(CAEAGLLayer *)self.layer];
+++    [context renderbufferStorage:GL_RENDERBUFFER fromDrawable:drawableLayer];
++ 
++     glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &backingWidth);
++     glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &backingHeight);
++@@ -279,6 +283,16 @@
++ 
++ - (void)swapBuffers
++ {
+++    /* Update the drawable only on the context's owner thread. */
+++    if (SDL_AtomicCAS(&needsDrawableResize, 1, 0)) {
+++        [self updateFrame];
+++        return;
+++    }
+++    if (backingWidth <= 0 || backingHeight <= 0) {
+++        SDL_AtomicSet(&needsDrawableResize, 1);
+++        return;
+++    }
+++
++     if (msaaFramebuffer) {
++         const GLenum attachments[] = {GL_COLOR_ATTACHMENT0};
++ 
++@@ -316,26 +330,13 @@
++ 
++ - (void)layoutSubviews
++ {
++-    int width;
++-    int height;
++-
++     [super layoutSubviews];
++-
++-    width  = (int) (self.bounds.size.width * self.contentScaleFactor);
++-    height = (int) (self.bounds.size.height * self.contentScaleFactor);
++-
++-    /* Update the color and depth buffer storage if the layer size has changed. */
++-    if (width != backingWidth || height != backingHeight) {
++-        EAGLContext *prevContext = [EAGLContext currentContext];
++-        if (prevContext != context) {
++-            [EAGLContext setCurrentContext:context];
++-        }
++-
++-        [self updateFrame];
++-
++-        if (prevContext != context) {
++-            [EAGLContext setCurrentContext:prevContext];
++-        }
+++    int width = (int)(self.bounds.size.width * self.contentScaleFactor);
+++    int height = (int)(self.bounds.size.height * self.contentScaleFactor);
+++    if (width > 0 && height > 0 && (width != layoutWidth || height != layoutHeight)) {
+++        layoutWidth = width;
+++        layoutHeight = height;
+++        SDL_AtomicSet(&needsDrawableResize, 1);
++     }
++ }
++ 
++--- a/src/video/uikit/SDL_uikitopengles.m
+++++ b/src/video/uikit/SDL_uikitopengles.m
++@@ -107,6 +107,13 @@
++         return SDL_SetError("iOS GL Load Library just here for compatibility");
++     }
++     return 0;
+++}
+++
+++void ManorUIKitDrawableSize(int *width, int *height)
+++{
+++    SDLEAGLContext *context = (__bridge SDLEAGLContext *) SDL_GL_GetCurrentContext();
+++    *width = context.sdlView.backingWidth;
+++    *height = context.sdlView.backingHeight;
++ }
++ 
++ int UIKit_GL_SwapWindow(_THIS, SDL_Window * window)

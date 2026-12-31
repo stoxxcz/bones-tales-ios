@@ -45,6 +45,8 @@ jobs:
             mkxp-z/build/ios/deps
             mkxp-z/build/ios/.done-*
           key: ios-arm64-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mkxp-z/deps.json', 'mkxp-z/platforms/ios/build.sh') }}
+          restore-keys: |
+            ios-arm64-${{ runner.os }}-${{ runner.arch }}-
       - name: Build arm64 runtime
         working-directory: mkxp-z
         run: |
